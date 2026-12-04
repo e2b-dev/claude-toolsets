@@ -17,7 +17,12 @@
  * driver's handshake sends no Origin header, so Chrome's origin check never applies to it.
  */
 
-import { Sandbox } from 'e2b';
+import { createRequire } from 'node:module';
+import { ConnectionConfig, Sandbox } from 'e2b';
+
+// Tags this package's sandbox API calls in the SDK's User-Agent; set once, before any ConnectionConfig exists.
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
+ConnectionConfig.setIntegration(`e2b-claude-toolsets/${version}`);
 
 export const CDP_PORT = 9222;
 const START_TIMEOUT_MS = 60_000; // usually 3 to 5 s; a cold sandbox (font cache, first run) can take far longer
