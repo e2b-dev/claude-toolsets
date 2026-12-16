@@ -7,11 +7,15 @@ import re
 import shlex
 import threading
 import time
+from importlib.metadata import version
 from typing import Any
 from urllib.parse import urlsplit
 
-from e2b import CommandExitException, Sandbox
+from e2b import CommandExitException, ConnectionConfig, Sandbox
 from e2b.sandbox.sandbox_api import SandboxNetworkOpts
+
+# Tags this package's sandbox API calls in the SDK's User-Agent; set once, before any ConnectionConfig exists.
+ConnectionConfig.set_integration(f"e2b-claude-toolsets/{version('e2b-claude-toolsets')}")
 
 
 def resolve_display(sandbox, headless, display):
