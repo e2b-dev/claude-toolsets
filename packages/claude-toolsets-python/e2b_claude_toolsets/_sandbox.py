@@ -7,7 +7,7 @@ import re
 import shlex
 import threading
 import time
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -15,7 +15,12 @@ from e2b import CommandExitException, ConnectionConfig, Sandbox
 from e2b.sandbox.sandbox_api import SandboxNetworkOpts
 
 # Tags this package's sandbox API calls in the SDK's User-Agent; set once, before any ConnectionConfig exists.
-ConnectionConfig.set_integration(f"e2b-claude-toolsets/{version('e2b-claude-toolsets')}")
+# A vendored or frozen copy may ship without package metadata, so the tag then goes without a version.
+try:
+    _version: str | None = version("e2b-claude-toolsets")
+except PackageNotFoundError:
+    _version = None
+ConnectionConfig.set_integration(f"e2b-claude-toolsets/{_version}" if _version else "e2b-claude-toolsets")
 
 
 def resolve_display(sandbox, headless, display):
