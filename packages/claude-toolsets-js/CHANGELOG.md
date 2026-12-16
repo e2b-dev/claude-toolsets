@@ -1,5 +1,11 @@
 # @e2b/claude-toolsets
 
+## 0.0.5
+
+### Patch Changes
+
+- 3e784ad: Identify the toolset in the E2B SDK's `User-Agent` (`e2b-claude-toolsets/<version>`) so E2B can attribute sandbox API traffic from processes that use it.
+
 ## 0.0.4
 
 ### Patch Changes

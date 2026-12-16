@@ -1,5 +1,12 @@
 # @e2b/claude-toolsets-python
 
+## 0.0.5
+
+### Patch Changes
+
+- 3e784ad: Identify the Python toolset in the E2B SDK's `User-Agent` (`e2b-claude-toolsets/<version>`) so E2B can attribute sandbox API traffic from processes that use it.
+- 9f1553a: Importing the Python toolset no longer fails when the package has no metadata (a vendored copy, or a frozen build without it); the `User-Agent` tag then goes without a version.
+
 ## 0.0.4
 
 ### Patch Changes
