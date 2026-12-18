@@ -1,0 +1,182 @@
+name: Test
+
+# Non-live checks on every PR and push to main (the release workflow only tests at release
+# time), plus a weekly run against the newest Claude SDKs that clear the 7-day release gate.
+on:
+  pull_request: {}
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch: {}
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Same 7-day supply-chain gate as pyproject.toml and pnpm-workspace.yaml, for ad hoc uv calls.
+  UV_EXCLUDE_NEWER: 7 days
+
+jobs:
+  test:
+    name: Build and test (locked)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: '3.13'
+          enable-cache: true
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: uv sync --frozen
+        working-directory: packages/claude-toolsets-python
+
+      - run: pnpm --filter @e2b/claude-toolsets-runtime exec playwright install --with-deps chromium --only-shell
+
+      - run: pnpm check
+
+      - run: pnpm test:all
+
+  python-anthropic:
+    # The lock tests the newest gated anthropic 2.x; this covers the rest of the supported range
+    # (`anthropic>=1.12.0,<3`) and checks that installing the wheel keeps the user's anthropic.
+    name: Python on anthropic ${{ matrix.anthropic }}
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - anthropic: 1.12.0
+            python: '3.10'
+          - anthropic: 1.17.0
+            python: '3.13'
+          - anthropic: 2.0.0
+            python: '3.13'
+    defaults:
+      run:
+        working-directory: packages/claude-toolsets-python
+    steps:
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+
+      # `prepare` builds the browser runtime that the Python package ships.
+      - run: pnpm install --frozen-lockfile
+
+      - run: uv sync --frozen
+
+      - run: uv pip install "anthropic==${{ matrix.anthropic }}"
+
+      # --no-sync keeps the forced anthropic instead of restoring the locked one.
+      - run: uv run --no-sync python -m unittest discover -s tests -q
+
+      - run: uv run --no-sync ty check .
+
+      - name: Installing the wheel keeps anthropic ${{ matrix.anthropic }}
+        env:
+          ANTHROPIC_VERSION: ${{ matrix.anthropic }}
+        run: |
+          uv build --wheel --out-dir dist
+          uv venv /tmp/consumer
+          uv pip install --python /tmp/consumer/bin/python "anthropic==${ANTHROPIC_VERSION}"
+          uv pip install --python /tmp/consumer/bin/python dist/*.whl
+          installed=$(/tmp/consumer/bin/python -c 'import anthropic, e2b_claude_toolsets; print(anthropic.__version__)')
+          if [ "$installed" != "$ANTHROPIC_VERSION" ]; then
+            echo "::error::Installing e2b-claude-toolsets changed anthropic from ${ANTHROPIC_VERSION} to ${installed}."
+            exit 1
+          fi
+
+  latest-sdks:
+    # Weekly, unlocked: catches a new Claude SDK release that breaks us, or one our version
+    # ranges exclude, before users report it. Installs still respect the 7-day gate.
+    name: Latest Claude SDKs
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: '3.13'
+          enable-cache: true
+
+      - run: pnpm install --frozen-lockfile
+
+      # pnpm applies minimumReleaseAge from pnpm-workspace.yaml.
+      - run: pnpm update --recursive --latest @anthropic-ai/sdk
+
+      # uv applies exclude-newer from pyproject.toml.
+      - run: uv lock --upgrade-package anthropic && uv sync --frozen
+        working-directory: packages/claude-toolsets-python
+
+      - name: Show the SDK versions under test
+        run: |
+          pnpm --filter @e2b/claude-toolsets list @anthropic-ai/sdk
+          uv pip list --directory packages/claude-toolsets-python | grep -E '^anthropic '
+
+      - name: Newest anthropic on PyPI is inside our range
+        # Reads metadata only; nothing is installed. A new major fails here so the cap gets
+        # widened deliberately, instead of uv users hitting an unsatisfiable resolve.
+        working-directory: packages/claude-toolsets-python
+        run: |
+          latest=$(curl -fsS https://pypi.org/pypi/anthropic/json | jq -r .info.version)
+          uv run --frozen --no-sync python - "$latest" <<'EOF'
+          import sys, tomllib
+          from packaging.requirements import Requirement
+          deps = tomllib.load(open("pyproject.toml", "rb"))["project"]["dependencies"]
+          spec = next(Requirement(d) for d in deps if Requirement(d).name == "anthropic").specifier
+          if sys.argv[1] not in spec:
+              sys.exit(f"::error::anthropic {sys.argv[1]} is outside our range ({spec}); test it and widen pyproject.toml.")
+          print(f"anthropic {sys.argv[1]} is inside {spec}")
+          EOF
+
+      - run: pnpm --filter @e2b/claude-toolsets-runtime exec playwright install --with-deps chromium --only-shell
+
+      - run: pnpm check
+
+      - run: pnpm test:all
